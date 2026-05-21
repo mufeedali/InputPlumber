@@ -584,6 +584,16 @@
     </defaults>
   </action>
 
+  <action id="org.shadowblip.Input.Source.FastRPCDevice.Id">
+    <description>Get the device ID</description>
+    <message>Authentication is required to get FastRPC device ID</message>
+    <defaults>
+      <allow_any>yes</allow_any>
+      <allow_inactive>yes</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
   <action id="org.shadowblip.Input.Source.HIDRawDevice.Name">
     <description>Read the name of the HID raw device</description>
     <message>Authorization required to read the HID raw device name.</message>
