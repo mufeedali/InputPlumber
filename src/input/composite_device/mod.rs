@@ -406,21 +406,12 @@ impl CompositeDevice {
                         }
                     }
                     CompositeCommand::SetTargetDevices(target_types) => {
-                        let persistent_id = self.get_persistent_id().await;
-                        if let Err(e) = self.targets.set_devices(target_types, &persistent_id).await
-                        {
-                            log::error!("Failed to set target devices: {e}");
-                        }
+                        self.set_target_devices(target_types).await;
                     }
                     CompositeCommand::TargetDevicesCreated(paths) => {
                         self.targets.finish_target_creation(paths);
                         if let Some(target_types) = self.targets.take_pending_set_devices() {
-                            let persistent_id = self.get_persistent_id().await;
-                            if let Err(e) =
-                                self.targets.set_devices(target_types, &persistent_id).await
-                            {
-                                log::error!("Failed to set target devices: {e}");
-                            }
+                            self.set_target_devices(target_types).await;
                         }
                     }
                     CompositeCommand::AttachTargetDevices(targets) => {
@@ -428,12 +419,7 @@ impl CompositeDevice {
                             log::error!("Failed to attach target devices: {e:?}");
                         }
                         if let Some(target_types) = self.targets.take_pending_set_devices() {
-                            let persistent_id = self.get_persistent_id().await;
-                            if let Err(e) =
-                                self.targets.set_devices(target_types, &persistent_id).await
-                            {
-                                log::error!("Failed to set target devices: {e}");
-                            }
+                            self.set_target_devices(target_types).await;
                         }
                     }
                     CompositeCommand::GetName(sender) => {
@@ -565,6 +551,7 @@ impl CompositeDevice {
                             "Preparing to suspend target devices for: {}",
                             self.dbus.path()
                         );
+                        self.reset_force_feedback_effects().await;
                         self.targets.handle_suspend().await;
                         if let Err(e) = sender.send(()).await {
                             log::error!("Failed to send suspend response: {e:?}");
@@ -683,6 +670,33 @@ impl CompositeDevice {
     /// Sets the DBus target devices on the [CompositeDevice].
     pub fn set_dbus_devices(&mut self, devices: HashMap<String, TargetDeviceClient>) {
         self.targets.set_dbus_devices(devices);
+    }
+
+    async fn set_target_devices(&mut self, target_types: Vec<TargetDeviceTypeId>) {
+        let targets_changed = match self.targets.devices_match(&target_types).await {
+            Ok(matches) => !matches,
+            Err(e) => {
+                log::warn!("Failed to compare target devices: {e}");
+                true
+            }
+        };
+        if targets_changed {
+            self.reset_force_feedback_effects().await;
+        }
+        let persistent_id = self.get_persistent_id().await;
+        if let Err(e) = self.targets.set_devices(target_types, &persistent_id).await {
+            log::error!("Failed to set target devices: {e}");
+        }
+    }
+
+    async fn reset_force_feedback_effects(&mut self) {
+        for (source_id, source) in self.source_devices.iter() {
+            if let Err(e) = source.reset_effects().await {
+                log::warn!("Failed to reset FF effects on {source_id}: {e}");
+            }
+        }
+        self.ff_effect_ids = (0..64).collect();
+        self.ff_effect_id_source_map.clear();
     }
 
     /// Return a list of source device paths (e.g. /dev/hidraw0, /dev/input/event0)

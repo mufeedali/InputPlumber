@@ -202,8 +202,20 @@ impl CompositeDeviceTargets {
             // Stop all old target devices that aren't going to persist
             for (path, target) in targets_to_stop {
                 log::debug!("[{dbus_path}] Stopping old target device: {path}");
-                if let Err(e) = target.stop().await {
-                    log::error!("[{dbus_path}] Failed to stop old target device: {e}");
+                match target.stop().await {
+                    Ok(()) => {
+                        if tokio::time::timeout(Duration::from_secs(5), target.closed())
+                            .await
+                            .is_err()
+                        {
+                            log::warn!(
+                                "[{dbus_path}] Timed out waiting for target device {path} to close"
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        log::error!("[{dbus_path}] Failed to stop old target device: {e}");
+                    }
                 }
             }
 
@@ -306,6 +318,28 @@ impl CompositeDeviceTargets {
             return None;
         }
         self.pending_set_devices.take()
+    }
+
+    /// Return whether the requested target devices are already running.
+    pub async fn devices_match(
+        &self,
+        device_types: &[TargetDeviceTypeId],
+    ) -> Result<bool, Box<dyn Error>> {
+        let mut kinds_running: Vec<TargetDeviceTypeId> = self
+            .target_kinds_running()
+            .await?
+            .into_values()
+            .collect();
+        if kinds_running.len() != device_types.len() {
+            return Ok(false);
+        }
+        for kind in device_types {
+            let Some(index) = kinds_running.iter().position(|running| running == kind) else {
+                return Ok(false);
+            };
+            kinds_running.swap_remove(index);
+        }
+        Ok(true)
     }
 
     /// Return a list of currently running target devices
@@ -595,12 +629,21 @@ impl CompositeDeviceTargets {
             for target_devices in self.target_devices_by_capability.values_mut() {
                 target_devices.remove(&path);
             }
-            if let Err(e) = target.stop().await {
-                log::error!("[{dbus_path}] Failed to stop old target device: {e:?}");
+            match target.stop().await {
+                Ok(()) => {
+                    if tokio::time::timeout(Duration::from_secs(5), target.closed())
+                        .await
+                        .is_err()
+                    {
+                        log::warn!(
+                            "[{dbus_path}] Timed out waiting for target device {path} to close"
+                        );
+                    }
+                }
+                Err(e) => {
+                    log::error!("[{dbus_path}] Failed to stop old target device: {e:?}");
+                }
             }
-
-            // Wait a few beats to ensure that the target device is really gone
-            tokio::time::sleep(Duration::from_millis(200)).await;
         }
 
         log::info!(

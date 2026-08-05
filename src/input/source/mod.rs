@@ -176,6 +176,11 @@ pub trait SourceOutputDevice {
         Ok(())
     }
 
+    /// Stop and erase every force feedback effect held by this device.
+    fn reset_effects(&mut self) -> Result<(), OutputError> {
+        Ok(())
+    }
+
     /// Stop the source device.
     fn stop(&mut self) -> Result<(), OutputError> {
         Ok(())
@@ -521,6 +526,11 @@ impl<T: SourceInputDevice + SourceOutputDevice + Send + 'static> SourceDriver<T>
                         };
                         if let Err(err) = res {
                             log::error!("Failed to send erase result: {:?}", err);
+                        }
+                    }
+                    SourceCommand::ResetEffects => {
+                        if let Err(e) = implementation.reset_effects() {
+                            log::warn!("Failed to reset effects: {e:?}");
                         }
                     }
                     SourceCommand::WriteEvent(event) => {

@@ -121,6 +121,13 @@ impl SourceDeviceClient {
         }
     }
 
+    /// Stop and erase every force feedback effect held by the source device.
+    /// No reply: later uploads queue behind it on the same channel.
+    pub async fn reset_effects(&self) -> Result<(), ClientError> {
+        self.tx.send(SourceCommand::ResetEffects).await?;
+        Ok(())
+    }
+
     /// Update the event filter for this source device.
     pub async fn get_filtered_events(&self) -> Result<Vec<Capability>, ClientError> {
         let (tx, rx) = channel();

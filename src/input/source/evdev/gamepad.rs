@@ -885,6 +885,19 @@ impl SourceOutputDevice for GamepadEventDevice {
         self.ff_effects.remove(&effect_id);
         Ok(())
     }
+
+    fn reset_effects(&mut self) -> Result<(), OutputError> {
+        for (id, effect) in self.ff_effects.iter_mut() {
+            if let Err(e) = effect.stop() {
+                log::debug!("Failed to stop FF effect {id}: {e}");
+            }
+        }
+        self.ff_effects.clear();
+        self.ff_effects_dualsense = None;
+        self.ff_effects_deck = None;
+        self.ff_effects_rumble = None;
+        Ok(())
+    }
 }
 
 impl Debug for GamepadEventDevice {

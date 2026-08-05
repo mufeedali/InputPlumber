@@ -15,6 +15,7 @@ pub enum SourceCommand {
     ),
     UpdateEffect(i16, FFEffectData),
     EraseEffect(i16, Sender<Result<(), Box<dyn Error + Send + Sync>>>),
+    ResetEffects,
     GetEventFilter(Sender<Vec<Capability>>),
     SetEventFilter(Vec<Capability>),
     Stop,
