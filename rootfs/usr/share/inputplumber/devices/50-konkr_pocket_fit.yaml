@@ -50,6 +50,18 @@ source_devices:
           name: KONKR System Buttons
           handler: event*
 
+    - group: imu
+      fastrpc:
+          name: fastrpc-adsp
+      config:
+          imu:
+              # ICM-4x6xx orientation
+              mount_matrix:
+                  x: [0, -1, 0]
+                  y: [0, 0, 1]
+                  z: [-1, 0, 0]
+              gyro_auto_calibration: true
+
 target_devices:
     - xbox-elite
     - keyboard

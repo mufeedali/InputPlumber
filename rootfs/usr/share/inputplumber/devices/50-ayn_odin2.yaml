@@ -34,5 +34,17 @@ source_devices:
       name: gpio-keys-paddles
       handler: event*
 
+  - group: imu
+    fastrpc:
+      name: fastrpc-adsp
+    config:
+      imu:
+        # ICM-426xx orientation; an SH5001 unit may need another matrix
+        mount_matrix:
+          x: [0, -1, 0]
+          y: [0, 0, 1]
+          z: [-1, 0, 0]
+        gyro_auto_calibration: true
+
 target_devices:
   - xbox-elite
