@@ -699,6 +699,18 @@ impl CompositeDevice {
             log::debug!("Hiding device: {}", source_path);
             if let Err(e) = hide_device(source_path.as_str(), flags).await {
                 log::warn!("Failed to hide device '{source_path}': {e:?}");
+                continue;
+            }
+            if flags.contains(&HideFlag::ShareGamepad) {
+                if let Some(SourceDevice::Event(EventDevice::Gamepad(source))) = self
+                    .source_devices_discovered
+                    .iter()
+                    .find(|source| source.get_device_path() == source_path)
+                {
+                    if let Err(e) = source.ungrab() {
+                        log::warn!("Failed to share gamepad '{source_path}': {e}");
+                    }
+                }
             }
             log::debug!("Finished hiding device: {source_path}");
         }
@@ -1734,29 +1746,31 @@ impl CompositeDevice {
         let source_device = match device {
             DeviceInfo::Udev(device) => {
                 let subsystem = device.subsystem();
+                let hide_from_root = if let Ok(value) = std::env::var("HIDE_DEVICES_FROM_ROOT") {
+                    value.as_str() == "1" || value.as_str() == "true"
+                } else if let Some(value) = device.get_property("HIDE_DEVICES_FROM_ROOT") {
+                    value.as_str() == "1" || value.as_str() == "true"
+                } else {
+                    false
+                };
+                let share_gamepad = subsystem == "input"
+                    && !hide_from_root
+                    && EventDevice::is_shared_gamepad(&device, &source_config)?;
 
                 // Hide the device if specified
                 let should_passthru = source_config
                     .as_ref()
                     .and_then(|c| c.passthrough)
                     .unwrap_or(false);
-                let should_hide =
-                    !should_passthru && subsystem.as_str() != "iio" && subsystem.as_str() != "tty";
+                let should_hide = (share_gamepad || !should_passthru)
+                    && subsystem.as_str() != "iio"
+                    && subsystem.as_str() != "tty";
                 if should_hide {
                     let source_path = device.devnode();
-                    // The device should be hidden if either the udev device has
-                    // the appropriate property set OR if inputplumber was run
-                    // with the appropriate environment variable.
-                    let hide_from_root = if let Ok(value) = std::env::var("HIDE_DEVICES_FROM_ROOT")
-                    {
-                        value.as_str() == "1" || value.as_str() == "true"
-                    } else if let Some(value) = device.get_property("HIDE_DEVICES_FROM_ROOT") {
-                        value.as_str() == "1" || value.as_str() == "true"
-                    } else {
-                        false
-                    };
                     let flags: &[HideFlag] = if hide_from_root {
                         &[HideFlag::ChangePermissions, HideFlag::MoveSourceDevice]
+                    } else if share_gamepad {
+                        &[HideFlag::ChangePermissions, HideFlag::ShareGamepad]
                     } else {
                         &[HideFlag::ChangePermissions]
                     };

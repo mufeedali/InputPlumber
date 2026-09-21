@@ -20,7 +20,8 @@ use udev::Enumerator;
 
 use self::device::Device;
 
-const RULE_HIDE_DEVICE_EARLY_PRIORITY: &str = "50";
+// Run after input_id (60), before uaccess (70).
+const RULE_HIDE_DEVICE_EARLY_PRIORITY: &str = "69";
 const RULE_HIDE_DEVICE_LATE_PRIORITY: &str = "96";
 const RULES_PREFIX: &str = "/run/udev/rules.d";
 
@@ -32,6 +33,7 @@ static SAVED_PERMISSIONS: LazyLock<Mutex<HashMap<String, u32>>> =
 pub enum HideFlag {
     ChangePermissions,
     MoveSourceDevice,
+    ShareGamepad,
 }
 
 /// Hide the given input device from regular users.
@@ -115,6 +117,14 @@ KERNEL=="hidraw[0-9]*", SUBSYSTEM=="{subsystem}", RUN+="{mv_cmd} /dev/%k /dev/in
         mv_late_rule = mv_early_rule.clone();
     }
 
+    let gamepad_rule = if flags.contains(&HideFlag::ShareGamepad) {
+        r#"KERNEL=="event[0-9]*", SUBSYSTEM=="input", ENV{INPUTPLUMBER_SHARED_GAMEPAD}="1", ENV{LIBINPUT_IGNORE_DEVICE}="1", ENV{ID_INPUT_MOUSE}="", ENV{ID_INPUT_JOYSTICK}="", TAG-="uaccess"
+KERNEL=="js[0-9]*", SUBSYSTEM=="input", ENV{ID_INPUT_JOYSTICK}="", TAG-="uaccess"
+"#
+    } else {
+        ""
+    };
+
     // Create an early udev rule to hide the device. On a match this jumps
     // straight to the late rule below, skipping the uaccess/seat rules in
     // between so they never get a chance to tag the device.
@@ -125,6 +135,7 @@ KERNEL=="hidraw[0-9]*", SUBSYSTEM=="{subsystem}", RUN+="{mv_cmd} /dev/%k /dev/in
 GOTO="inputplumber_end"
 LABEL="inputplumber_valid"
 {chmod_early_rule}
+{gamepad_rule}
 {mv_early_rule}
 GOTO="inputplumber_hide_{name}_late"
 LABEL="inputplumber_end"
@@ -157,7 +168,22 @@ LABEL="inputplumber_end"
     fs::write(rule_path, rule)?;
 
     // Reload udev
-    reload_children(parent).await?;
+    reload_children(parent, flags.contains(&HideFlag::ShareGamepad)).await?;
+    if flags.contains(&HideFlag::ShareGamepad) {
+        let hidden = get_device(path.to_string()).await?;
+        if fs::metadata(path)?.permissions().mode() & 0o777 != 0
+            || hidden
+                .properties
+                .get("INPUTPLUMBER_SHARED_GAMEPAD")
+                .map(String::as_str)
+                != Some("1")
+            || ["ID_INPUT_JOYSTICK", "ID_INPUT_MOUSE"]
+                .iter()
+                .any(|key| hidden.properties.contains_key(*key))
+        {
+            return Err(format!("Gamepad '{path}' is not hidden").into());
+        }
+    }
 
     Ok(())
 }
@@ -215,7 +241,7 @@ pub async fn unhide_device(path: String) -> Result<(), Box<dyn Error>> {
     }
 
     // Reload udev
-    reload_children(parent).await?;
+    reload_children(parent, false).await?;
 
     Ok(())
 }
@@ -304,19 +330,27 @@ pub async fn unhide_all() -> Result<(), Box<dyn Error>> {
 }
 
 /// Trigger udev to evaluate rules on the children of the given parent device path
-async fn reload_children(parent: String) -> Result<(), Box<dyn Error>> {
+async fn reload_children(parent: String, settle: bool) -> Result<(), Box<dyn Error>> {
     log::debug!("Reloading udev rules: udevadm control --reload-rules");
-    let _ = Command::new("udevadm")
+    if !Command::new("udevadm")
         .args(["control", "--reload-rules"])
-        .output()
-        .await?;
+        .status()
+        .await?
+        .success()
+    {
+        return Err("Unable to reload udev rules".into());
+    }
 
     for action in ["remove", "add"] {
         log::debug!("Retriggering udev rules: udevadm trigger --action {action} -b {parent}");
-        let _ = Command::new("udevadm")
-            .args(["trigger", "--action", action, "-b", parent.as_str()])
-            .output()
-            .await?;
+        let mut command = Command::new("udevadm");
+        command.args(["trigger", "--action", action, "-b", parent.as_str()]);
+        if settle && action == "add" {
+            command.arg("--settle");
+        }
+        if !command.status().await?.success() {
+            log::warn!("Unable to trigger udev {action} for {parent}");
+        }
     }
 
     Ok(())
