@@ -32,7 +32,7 @@ source_devices:
     # XInput mode
     - group: gamepad
       evdev:
-          phys_path: usb-0001:01:00.0-1/input0
+          phys_path: usb-0001:01:00.0-*/input0
           vendor_id: 045e
           product_id: 028e
           handler: event*
@@ -43,6 +43,11 @@ source_devices:
           name: AYANEO DEVICE
           vendor_id: 1c4f
           product_id: 0002
+          handler: event*
+    - group: keyboard
+      capability_map_id: konkr3
+      evdev:
+          name: KONKR System Buttons
           handler: event*
 
 target_devices:
