@@ -292,6 +292,10 @@
         "gyro_correction": {
           "description": "Multiplier applied to the kernel-reported gyroscope scale. Defaults to 1.0.",
           "type": "number"
+        },
+        "gyro_auto_calibration": {
+          "description": "Learn and remove the gyro's zero-rate offset whenever the device holds still. Defaults to false.",
+          "type": "boolean"
         }
       }
     },

@@ -328,6 +328,10 @@ pub struct ImuConfig {
     /// Defaults to 1.0.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gyro_correction: Option<f64>,
+    /// Learn and remove the gyro's zero-rate offset whenever the device holds
+    /// still. Defaults to false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gyro_auto_calibration: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]

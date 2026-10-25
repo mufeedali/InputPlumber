@@ -3,6 +3,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::{sync::mpsc, sync::mpsc::error::TryRecvError};
 
+use crate::drivers::gyro_bias::GyroBias;
+
 use super::event::{AxisData, Event, MountMatrix};
 use super::runtime::{SscObject, SscRuntime};
 
@@ -13,6 +15,8 @@ const SSC_SERVICE: u32 = 400;
 /// libssc otherwise opens sensors at their first advertised rate, 12.5 Hz on
 /// some IMUs.
 const DEFAULT_SAMPLE_RATE_HZ: f64 = 200.0;
+/// A longer pause in the gyro stream restarts the stillness window.
+const MAX_STREAM_GAP: Duration = Duration::from_millis(100);
 
 pub struct Driver {
     runtime: Arc<SscRuntime>,
@@ -32,6 +36,8 @@ pub struct Driver {
     sample_rate: f64,
     accel_correction: f64,
     gyro_correction: f64,
+    gyro_bias: Option<GyroBias>,
+    last_gyro: Option<Instant>,
 }
 
 impl Driver {
@@ -40,6 +46,7 @@ impl Driver {
         sample_rate: Option<f64>,
         accel_correction: f64,
         gyro_correction: f64,
+        gyro_auto_calibration: bool,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         let runtime = SscRuntime::load()?;
         let (tx, rx) = mpsc::channel::<Event>(1024);
@@ -57,6 +64,8 @@ impl Driver {
             sample_rate: sample_rate.unwrap_or(DEFAULT_SAMPLE_RATE_HZ),
             accel_correction,
             gyro_correction,
+            gyro_bias: gyro_auto_calibration.then(GyroBias::default),
+            last_gyro: None,
         })
     }
 
@@ -144,33 +153,80 @@ impl Driver {
         // we can just perform an iteration of the GLib context every poll
         self.runtime.iterate_glib_main_loop();
 
-        let mut events: Vec<Event> = vec![];
-
+        let mut raw = vec![];
         loop {
             match self.rx.try_recv() {
-                Ok(event) if self.is_filtered(&event) => continue,
+                Ok(event) => raw.push(event),
+                Err(TryRecvError::Empty) => break,
+                Err(error) => return Err(format!("Error when handling SSC events: {error}").into()),
+            }
+        }
 
-                Ok(Event::Gyro(mut event)) => {
+        let dt = self.gyro_sample_interval(&raw);
+
+        let mut events: Vec<Event> = vec![];
+        for event in raw {
+            // Calibration keeps observing filtered events.
+            let filtered = self.is_filtered(&event);
+            match event {
+                Event::Gyro(mut event) => {
+                    if let Some(gyro_bias) = &mut self.gyro_bias {
+                        [event.roll, event.pitch, event.yaw] =
+                            gyro_bias.apply([event.roll, event.pitch, event.yaw], dt);
+                    }
+                    if filtered {
+                        continue;
+                    }
                     Self::apply_correction(&mut event, self.gyro_correction);
                     self.rotate_value(&mut event);
                     events.push(Event::Gyro(event));
                 }
 
-                Ok(Event::Accelerometer(mut event)) => {
+                Event::Accelerometer(mut event) => {
+                    if let Some(gyro_bias) = &mut self.gyro_bias {
+                        gyro_bias.accel([event.roll, event.pitch, event.yaw]);
+                    }
+                    if filtered {
+                        continue;
+                    }
                     Self::apply_correction(&mut event, self.accel_correction);
                     self.rotate_value(&mut event);
                     events.push(Event::Accelerometer(event));
                 }
-
-                Err(TryRecvError::Empty) => break,
-                Err(error) => return Err(format!("Error when handling SSC events: {error}").into()),
             }
         }
 
         Ok(events)
     }
 
-    /// Apply the configured correction factor to the given axis data
+    /// libssc delivers samples in bursts without timestamps, so spread the time
+    /// since the last burst across this one, unless the stream paused.
+    fn gyro_sample_interval(&mut self, events: &[Event]) -> f64 {
+        let nominal = 1.0 / self.sample_rate;
+        let count = events
+            .iter()
+            .filter(|e| matches!(e, Event::Gyro(_)))
+            .count();
+        if count == 0 {
+            return nominal;
+        }
+        let now = Instant::now();
+        let elapsed = self
+            .last_gyro
+            .replace(now)
+            .map(|last| now.duration_since(last));
+        match elapsed {
+            Some(elapsed) if elapsed <= MAX_STREAM_GAP => elapsed.as_secs_f64() / count as f64,
+            Some(_) => {
+                if let Some(gyro_bias) = &mut self.gyro_bias {
+                    gyro_bias.restart();
+                }
+                nominal
+            }
+            None => nominal,
+        }
+    }
+
     fn apply_correction(value: &mut AxisData, correction: f64) {
         value.roll *= correction;
         value.pitch *= correction;

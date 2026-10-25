@@ -34,8 +34,15 @@ impl SscImu {
         let sample_rate = imu.and_then(|c| c.sample_rate);
         let accel_correction = imu.and_then(|c| c.accel_correction).unwrap_or(1.0);
         let gyro_correction = imu.and_then(|c| c.gyro_correction).unwrap_or(1.0);
+        let gyro_auto_calibration = imu.and_then(|c| c.gyro_auto_calibration).unwrap_or(false);
 
-        let driver = Driver::new(mount_matrix, sample_rate, accel_correction, gyro_correction)?;
+        let driver = Driver::new(
+            mount_matrix,
+            sample_rate,
+            accel_correction,
+            gyro_correction,
+            gyro_auto_calibration,
+        )?;
 
         Ok(Self { driver })
     }

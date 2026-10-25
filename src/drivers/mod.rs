@@ -2,6 +2,7 @@ pub mod dualsense;
 pub mod flydigi_vader_4_pro;
 pub mod fts3528;
 pub mod gpd_device;
+pub mod gyro_bias;
 pub mod horipad_steam;
 pub mod iio_imu;
 pub mod legion_go;
