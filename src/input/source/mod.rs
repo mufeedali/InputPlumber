@@ -186,6 +186,17 @@ pub trait SourceOutputDevice {
     fn stop(&mut self) -> Result<(), OutputError> {
         Ok(())
     }
+
+    /// Prepare the device for system sleep, for hardware the kernel does not
+    /// suspend on its own.
+    fn suspend(&mut self) -> Result<(), OutputError> {
+        Ok(())
+    }
+
+    /// Undo [SourceOutputDevice::suspend] after the system wakes.
+    fn resume(&mut self) -> Result<(), OutputError> {
+        Ok(())
+    }
 }
 
 /// Options for running a source device
@@ -552,6 +563,18 @@ impl<T: SourceInputDevice + SourceOutputDevice + Send + 'static> SourceDriver<T>
                         if let Err(e) = sender.send(events) {
                             log::error!("Failed to get filtered events: {e}");
                         };
+                    }
+                    SourceCommand::Suspend(sender) => {
+                        if let Err(e) = implementation.suspend() {
+                            log::warn!("Failed to suspend source device: {e:?}");
+                        }
+                        let _ = sender.try_send(());
+                    }
+                    SourceCommand::Resume(sender) => {
+                        if let Err(e) = implementation.resume() {
+                            log::warn!("Failed to resume source device: {e:?}");
+                        }
+                        let _ = sender.try_send(());
                     }
                 },
                 Err(e) => match e {

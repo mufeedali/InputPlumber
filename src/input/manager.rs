@@ -581,14 +581,23 @@ impl Manager {
                 }
                 ManagerCommand::SystemSleep { sender } => {
                     log::info!("Preparing to suspend all target devices");
+                    // Kept target devices mean clients see no disconnect.
+                    let suspend_target_devices = std::env::var("SUSPEND_TARGET_DEVICES_ON_SLEEP")
+                        .map_or(true, |v| v != "0");
 
                     // Call the suspend handler on each composite device and wait
                     // for a response.
                     let composite_devices = self.composite_devices.clone();
                     tokio::task::spawn(async move {
                         for device in composite_devices.values() {
-                            if let Err(e) = device.suspend().await {
-                                log::error!("Failed to call suspend handler on device: {e:?}");
+                            if suspend_target_devices {
+                                if let Err(e) = device.suspend().await {
+                                    log::error!("Failed to call suspend handler on device: {e:?}");
+                                }
+                            }
+                            // Source devices the kernel does not suspend, like the SSC.
+                            if let Err(e) = device.suspend_source_devices().await {
+                                log::error!("Failed to suspend source devices: {e:?}");
                             }
                         }
 
@@ -609,6 +618,12 @@ impl Manager {
                     let composite_devices = self.composite_devices.clone();
                     let gamepad_order = self.target_gamepad_order.clone();
                     tokio::task::spawn(async move {
+                        for device in composite_devices.values() {
+                            if let Err(e) = device.resume_source_devices().await {
+                                log::error!("Failed to resume source devices: {e:?}");
+                            }
+                        }
+
                         // Resume any composite devices in gamepad order first
                         for path in gamepad_order {
                             let Some(device) = composite_devices.get(&path) else {

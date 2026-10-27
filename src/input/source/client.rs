@@ -14,6 +14,8 @@ use super::command::SourceCommand;
 /// Maximum duration to wait for a response from a command. If this timeout
 /// is reached, that typically indicates a deadlock somewhere in the code.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Suspend and resume hold up system sleep, so they wait less.
+const SLEEP_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Possible errors for a source device client
 #[derive(Error, Debug)]
@@ -142,6 +144,26 @@ impl SourceDeviceClient {
     pub async fn set_filtered_events(&self, events: Vec<Capability>) -> Result<(), ClientError> {
         self.tx.send(SourceCommand::SetEventFilter(events)).await?;
         Ok(())
+    }
+
+    /// Prepare the source device for system sleep and wait until it is done.
+    pub async fn suspend(&self) -> Result<(), ClientError> {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        self.send(SourceCommand::Suspend(tx)).await?;
+        match tokio::time::timeout(SLEEP_TIMEOUT, rx.recv()).await {
+            Ok(Some(())) => Ok(()),
+            _ => Err(ClientError::ChannelClosed),
+        }
+    }
+
+    /// Undo [SourceDeviceClient::suspend] and wait until it is done.
+    pub async fn resume(&self) -> Result<(), ClientError> {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        self.send(SourceCommand::Resume(tx)).await?;
+        match tokio::time::timeout(SLEEP_TIMEOUT, rx.recv()).await {
+            Ok(Some(())) => Ok(()),
+            _ => Err(ClientError::ChannelClosed),
+        }
     }
 
     /// Stop the source device.

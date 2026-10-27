@@ -1,7 +1,7 @@
 use std::{error::Error, ptr::null_mut, sync::Arc};
 
 use crate::drivers::ssc::bindings::{
-    gpointer, FnSscSensorNewSync, FnSscSensorOpenSync, GCallback, GClosure, GError, GObject,
+    gpointer, FnSscSensorCloseSync, FnSscSensorNewSync, FnSscSensorOpenSync, GCallback, GClosure, GError, GObject,
     SscDylibs, GFALSE,
 };
 
@@ -29,6 +29,8 @@ pub unsafe extern "C" fn closure_destroy_handler(data: gpointer, _: *mut GClosur
 pub struct SscObject {
     _ptr: *mut std::ffi::c_void,
     _runtime: Arc<SscRuntime>,
+    open_fn: FnSscSensorOpenSync,
+    close_fn: FnSscSensorCloseSync,
 }
 
 // SAFETY: The GLib functions we're using this with are thread safe.
@@ -45,14 +47,35 @@ impl Drop for SscObject {
 
 impl SscObject {
     /// Create a SscObject instance. The provided pointer is required to be non-null.
-    fn new(ptr: *mut std::ffi::c_void, runtime: Arc<SscRuntime>) -> Result<Self, ()> {
+    fn new(
+        ptr: *mut std::ffi::c_void,
+        runtime: Arc<SscRuntime>,
+        open_fn: FnSscSensorOpenSync,
+        close_fn: FnSscSensorCloseSync,
+    ) -> Result<Self, ()> {
         if ptr.is_null() {
             Err(())
         } else {
             Ok(Self {
                 _ptr: ptr,
                 _runtime: runtime,
+                open_fn,
+                close_fn,
             })
+        }
+    }
+
+    /// Enable or disable an opened sensor's reports. Blocks until the SSC
+    /// answers.
+    pub fn set_enabled(&self, enabled: bool) -> Result<(), Box<dyn Error + Send + Sync>> {
+        let func = if enabled { self.open_fn } else { self.close_fn };
+        let mut err: *mut GError = null_mut();
+        // SAFETY: _ptr is a live sensor of the type these functions take.
+        let ok = unsafe { func(self._ptr as *mut GObject, null_mut(), &mut err) };
+        match self._runtime.convert_glib_error(err) {
+            Some(e) => Err(e.into()),
+            None if ok == 0 => Err("no reason given".into()),
+            None => Ok(()),
         }
     }
 
@@ -140,6 +163,7 @@ impl SscRuntime {
         self: Arc<Self>,
         new_fn: FnSscSensorNewSync,
         open_fn: FnSscSensorOpenSync,
+        close_fn: FnSscSensorCloseSync,
         sample_rate: f64,
     ) -> Result<SscObject, Box<dyn Error + Send + Sync>> {
         let mut err: *mut GError = null_mut();
@@ -154,7 +178,7 @@ impl SscRuntime {
             return Err(format!("Failed to instantiate SSC sensor: {v}").into());
         }
 
-        let sensor = SscObject::new(ptr, self.clone())
+        let sensor = SscObject::new(ptr, self.clone(), open_fn, close_fn)
             .map_err(|_| "Failed to instantiate SSC sensor: (got a null pointer)")?;
 
         if let Some(set_sample_rate) = self.dylibs.ssc_sensor_set_sample_rate {
@@ -192,7 +216,8 @@ impl SscRuntime {
         unsafe {
             let new_fn = self.dylibs.ssc_sensor_gyroscope_new_sync;
             let open_fn = self.dylibs.ssc_sensor_gyroscope_open_sync;
-            self.create_measurement_sensor(new_fn, open_fn, sample_rate)
+            let close_fn = self.dylibs.ssc_sensor_gyroscope_close_sync;
+            self.create_measurement_sensor(new_fn, open_fn, close_fn, sample_rate)
         }
     }
 
@@ -204,7 +229,8 @@ impl SscRuntime {
         unsafe {
             let new_fn = self.dylibs.ssc_sensor_accelerometer_new_sync;
             let open_fn = self.dylibs.ssc_sensor_accelerometer_open_sync;
-            self.create_measurement_sensor(new_fn, open_fn, sample_rate)
+            let close_fn = self.dylibs.ssc_sensor_accelerometer_close_sync;
+            self.create_measurement_sensor(new_fn, open_fn, close_fn, sample_rate)
         }
     }
 }

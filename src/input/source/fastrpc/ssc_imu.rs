@@ -9,7 +9,7 @@ use crate::{
     input::{
         capability::{Capability, Source},
         event::{native::NativeEvent, value::InputValue},
-        source::{EventCapability, InputError, SourceInputDevice, SourceOutputDevice},
+        source::{EventCapability, InputError, OutputError, SourceInputDevice, SourceOutputDevice},
     },
     udev::device::UdevDevice,
 };
@@ -78,7 +78,17 @@ impl SourceInputDevice for SscImu {
     }
 }
 
-impl SourceOutputDevice for SscImu {}
+impl SourceOutputDevice for SscImu {
+    fn suspend(&mut self) -> Result<(), OutputError> {
+        self.driver.suspend();
+        Ok(())
+    }
+
+    fn resume(&mut self) -> Result<(), OutputError> {
+        self.driver.resume();
+        Ok(())
+    }
+}
 
 impl Debug for SscImu {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

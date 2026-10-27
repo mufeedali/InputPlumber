@@ -1,4 +1,5 @@
 use std::error::Error;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::{sync::mpsc, sync::mpsc::error::TryRecvError};
@@ -26,6 +27,9 @@ pub struct Driver {
     accelerometer: Option<SscObject>,
     next_open: Instant,
     open_failed: bool,
+    suspended: bool,
+    // Bumped when a sensor is replaced, so the old one's callback goes quiet.
+    generation: [Arc<AtomicU32>; 2],
 
     // Event handling / polling
     tx: mpsc::Sender<Event>,
@@ -57,6 +61,8 @@ impl Driver {
             accelerometer: None,
             next_open: Instant::now(),
             open_failed: false,
+            suspended: false,
+            generation: Default::default(),
             tx,
             rx,
             filtered_events: Default::default(),
@@ -88,7 +94,12 @@ impl Driver {
             match self.runtime.clone().create_gyroscope(self.sample_rate) {
                 Ok(sensor) => {
                     let tx = self.tx.clone();
+                    let generation = self.generation[0].clone();
+                    let current = generation.load(Ordering::Relaxed);
                     sensor.set_measurement_handler(move |x, y, z| {
+                        if generation.load(Ordering::Relaxed) != current {
+                            return;
+                        }
                         _ = tx.try_send(Event::Gyro(AxisData {
                             roll: x as f64,
                             pitch: y as f64,
@@ -104,7 +115,12 @@ impl Driver {
             match self.runtime.clone().create_accelerometer(self.sample_rate) {
                 Ok(sensor) => {
                     let tx = self.tx.clone();
+                    let generation = self.generation[1].clone();
+                    let current = generation.load(Ordering::Relaxed);
                     sensor.set_measurement_handler(move |x, y, z| {
+                        if generation.load(Ordering::Relaxed) != current {
+                            return;
+                        }
                         _ = tx.try_send(Event::Accelerometer(AxisData {
                             roll: x as f64,
                             pitch: y as f64,
@@ -132,6 +148,48 @@ impl Driver {
         }
     }
 
+    /// Disable the sensors' reports for system sleep. An open sensor keeps
+    /// the ADSP awake and the SoC out of its deep sleep states.
+    pub fn suspend(&mut self) {
+        if !self.suspended {
+            self.suspended = true;
+            self.set_sensors_enabled(false);
+        }
+    }
+
+    /// Enable the sensors' reports again after system sleep.
+    pub fn resume(&mut self) {
+        if self.suspended {
+            self.suspended = false;
+            self.set_sensors_enabled(true);
+        }
+    }
+
+    fn set_sensors_enabled(&mut self, enabled: bool) {
+        let sensors = [&mut self.gyroscope, &mut self.accelerometer];
+        for (sensor, generation) in sensors.into_iter().zip(&self.generation) {
+            let Some(opened) = sensor else { continue };
+            match opened.set_enabled(enabled) {
+                Ok(()) => {}
+                // libssc already dropped the callback; reopening restores it.
+                Err(e) if !enabled => log::warn!("Failed to disable SSC sensor: {e}"),
+                Err(e) => {
+                    log::warn!("Failed to enable SSC sensor, reopening it: {e}");
+                    // libssc keeps callbacks on a failed open, so never free it.
+                    generation.fetch_add(1, Ordering::Relaxed);
+                    std::mem::forget(sensor.take());
+                }
+            }
+        }
+        // Samples queued while a request blocked are stale.
+        while self.rx.try_recv().is_ok() {}
+        if enabled {
+            log::info!("SSC sensors enabled after sleep");
+        } else {
+            log::info!("SSC sensors disabled for sleep");
+        }
+    }
+
     pub fn update_filtered_events(&mut self, events: Vec<Event>) {
         self.filtered_events = events;
     }
@@ -146,7 +204,9 @@ impl Driver {
 
     /// Poll the device for data
     pub fn poll(&mut self) -> Result<Vec<Event>, Box<dyn Error + Send + Sync>> {
-        self.try_open();
+        if !self.suspended {
+            self.try_open();
+        }
 
         // libssc uses GLib and relies on the GLib main loop
         // Instead of creating a main loop and main context then managing it alongside InputPlumber's loop etc,

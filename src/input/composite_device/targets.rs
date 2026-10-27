@@ -656,6 +656,11 @@ impl CompositeDeviceTargets {
     /// to happen.
     pub async fn handle_resume(&mut self, persistent_id: &str) {
         let dbus_path = self.path.as_str();
+        // Restoring an empty list would remove every target device.
+        if self.target_devices_suspended.is_empty() {
+            log::debug!("[{dbus_path}] No suspended target devices to restore");
+            return;
+        }
         log::info!(
             "[{dbus_path}] Restoring target devices: {:?}",
             self.target_devices_suspended

@@ -111,6 +111,10 @@ pub type FnSscSensorOpenSync = unsafe extern "C" fn(
     error: *mut *mut GError,
 ) -> u32;
 
+/// ssc_sensor_*_close_sync:
+/// Disables a sensor's reports; the sensor can be opened again.
+pub type FnSscSensorCloseSync = FnSscSensorOpenSync;
+
 /// ssc_sensor_set_sample_rate:
 /// Sets the rate a sensor is opened at; call it between new and open.
 pub type FnSscSensorSetSampleRate = unsafe extern "C" fn(sensor: *mut GObject, sample_rate: f32);
@@ -138,8 +142,10 @@ pub struct SscDylibs {
     /* SSC */
     pub ssc_sensor_gyroscope_new_sync: FnSscSensorNewSync,
     pub ssc_sensor_gyroscope_open_sync: FnSscSensorOpenSync,
+    pub ssc_sensor_gyroscope_close_sync: FnSscSensorCloseSync,
     pub ssc_sensor_accelerometer_new_sync: FnSscSensorNewSync,
     pub ssc_sensor_accelerometer_open_sync: FnSscSensorOpenSync,
+    pub ssc_sensor_accelerometer_close_sync: FnSscSensorCloseSync,
     /// Not in every libssc; without it sensors open at their first advertised rate.
     pub ssc_sensor_set_sample_rate: Option<FnSscSensorSetSampleRate>,
 }
@@ -189,6 +195,10 @@ impl SscDylibs {
                     ssc,
                     "ssc_sensor_gyroscope_open_sync"
                 )?,
+                ssc_sensor_gyroscope_close_sync: *load_symbol!(
+                    ssc,
+                    "ssc_sensor_gyroscope_close_sync"
+                )?,
                 ssc_sensor_accelerometer_new_sync: *load_symbol!(
                     ssc,
                     "ssc_sensor_accelerometer_new_sync"
@@ -196,6 +206,10 @@ impl SscDylibs {
                 ssc_sensor_accelerometer_open_sync: *load_symbol!(
                     ssc,
                     "ssc_sensor_accelerometer_open_sync"
+                )?,
+                ssc_sensor_accelerometer_close_sync: *load_symbol!(
+                    ssc,
+                    "ssc_sensor_accelerometer_close_sync"
                 )?,
                 ssc_sensor_set_sample_rate: ssc
                     .get::<FnSscSensorSetSampleRate>(b"ssc_sensor_set_sample_rate\0")

@@ -61,5 +61,7 @@ pub enum CompositeCommand {
     Stop,
     Suspend(mpsc::Sender<()>),
     Resume(mpsc::Sender<()>),
+    SuspendSourceDevices(mpsc::Sender<()>),
+    ResumeSourceDevices(mpsc::Sender<()>),
     IsSuspended(mpsc::Sender<bool>),
 }

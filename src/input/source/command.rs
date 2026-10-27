@@ -1,5 +1,7 @@
 use std::{error::Error, sync::mpsc::Sender};
 
+use tokio::sync::mpsc;
+
 use evdev::FFEffectData;
 
 use crate::input::{capability::Capability, output_event::OutputEvent};
@@ -18,5 +20,9 @@ pub enum SourceCommand {
     ResetEffects,
     GetEventFilter(Sender<Vec<Capability>>),
     SetEventFilter(Vec<Capability>),
+    /// Prepare for system sleep; replies once done.
+    Suspend(mpsc::Sender<()>),
+    /// Undo [SourceCommand::Suspend] after wake; replies once done.
+    Resume(mpsc::Sender<()>),
     Stop,
 }

@@ -521,6 +521,28 @@ impl CompositeDeviceClient {
         Err(ClientError::ChannelClosed)
     }
 
+    /// Prepares the source devices for system sleep.
+    pub async fn suspend_source_devices(&self) -> Result<(), ClientError> {
+        let (tx, rx) = channel(1);
+        self.send(CompositeCommand::SuspendSourceDevices(tx)).await?;
+
+        if let Some(result) = Self::recv(rx).await {
+            return Ok(result);
+        }
+        Err(ClientError::ChannelClosed)
+    }
+
+    /// Resumes the source devices after system sleep.
+    pub async fn resume_source_devices(&self) -> Result<(), ClientError> {
+        let (tx, rx) = channel(1);
+        self.send(CompositeCommand::ResumeSourceDevices(tx)).await?;
+
+        if let Some(result) = Self::recv(rx).await {
+            return Ok(result);
+        }
+        Err(ClientError::ChannelClosed)
+    }
+
     /// Calls the resume handler to perform system wake from suspend-related tasks.
     pub async fn resume(&self) -> Result<(), ClientError> {
         let (tx, rx) = channel(1);
