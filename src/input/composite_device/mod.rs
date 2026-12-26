@@ -79,6 +79,10 @@ const MIN_EVENT_TIME: Duration = Duration::from_millis(16);
 pub struct CompositeDevice {
     /// DBus interface(s) for this device
     dbus: DBusInterfaceManager,
+    /// Whether the source devices that produce motion (the SSC IMU) are running. They are paused
+    /// while no target device takes gyro or accelerometer input: an open SSC sensor keeps the
+    /// sensor DSP sampling and the CPU busy for nothing.
+    motion_sources_active: bool,
     /// Configuration for the CompositeDevice
     config: CompositeDeviceConfig,
     /// Name of the [CompositeDeviceConfig] loaded for the device
@@ -219,6 +223,7 @@ impl CompositeDevice {
             source_devices_used: Vec::new(),
             targets: CompositeDeviceTargets::new(conn, dbus_path, tx.into(), manager),
             ff_enabled: true,
+            motion_sources_active: true,
             ff_effect_ids: (0..64).collect(),
             ff_effect_id_source_map: HashMap::new(),
             intercept_activation_caps: vec![Capability::Gamepad(Gamepad::Button(
@@ -418,6 +423,7 @@ impl CompositeDevice {
                         if let Err(e) = self.targets.attach_devices(targets).await {
                             log::error!("Failed to attach target devices: {e:?}");
                         }
+                        self.sync_motion_sources();
                         if let Some(target_types) = self.targets.take_pending_set_devices() {
                             self.set_target_devices(target_types).await;
                         }
@@ -503,6 +509,7 @@ impl CompositeDevice {
                             "Updating target capabilities for '{dbus_path}': {capabilities:?}"
                         );
                         self.targets.update_capabilities(dbus_path, capabilities);
+                        self.sync_motion_sources();
                     }
                     CompositeCommand::WriteEvent(event) => {
                         if let Err(e) = self.write_event(event).await {
@@ -693,6 +700,31 @@ impl CompositeDevice {
         if let Err(e) = self.targets.set_devices(target_types, &persistent_id).await {
             log::error!("Failed to set target devices: {e}");
         }
+        self.sync_motion_sources();
+    }
+
+    /// Pauses the motion sources while no target device takes gyro or accelerometer input, and
+    /// resumes them once one does. Only sources with real suspend hooks (the SSC IMU) react.
+    fn sync_motion_sources(&mut self) {
+        let wanted = self.targets.wants_motion();
+        if wanted == self.motion_sources_active {
+            return;
+        }
+        self.motion_sources_active = wanted;
+        log::info!(
+            "{} motion sources: target devices {} gyro or accelerometer input",
+            if wanted { "Resuming" } else { "Pausing" },
+            if wanted { "take" } else { "take no" },
+        );
+        let source_devices = self.source_devices.clone();
+        tokio::task::spawn(async move {
+            for (source_id, client) in source_devices.iter() {
+                let result = if wanted { client.resume().await } else { client.suspend().await };
+                if let Err(e) = result {
+                    log::warn!("Failed to update motion source {source_id}: {e:?}");
+                }
+            }
+        });
     }
 
     async fn reset_force_feedback_effects(&mut self) {
@@ -2256,8 +2288,15 @@ impl CompositeDevice {
         });
     }
 
-    /// Undoes [CompositeDevice::suspend_source_devices] after the system wakes.
+    /// Undoes [CompositeDevice::suspend_source_devices] after the system wakes. Motion sources
+    /// paused for want of a target that takes their input stay paused.
     async fn resume_source_devices(&self, sender: mpsc::Sender<()>) {
+        if !self.motion_sources_active {
+            if let Err(e) = sender.send(()).await {
+                log::error!("Failed to send resume source devices response: {e:?}");
+            }
+            return;
+        }
         let source_devices = self.source_devices.clone();
         tokio::task::spawn(async move {
             let replies = source_devices.values().map(|client| client.resume());

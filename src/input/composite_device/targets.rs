@@ -516,6 +516,14 @@ impl CompositeDeviceTargets {
         });
     }
 
+    /// Whether any target device takes gyro or accelerometer input.
+    pub fn wants_motion(&self) -> bool {
+        self.target_devices_by_capability.iter().any(|(cap, devices)| {
+            !devices.is_empty()
+                && matches!(cap, Capability::Gyroscope(_) | Capability::Accelerometer(_))
+        })
+    }
+
     /// Update the target capabilities of the given target device
     pub fn update_capabilities(&mut self, dbus_path: String, capabilities: HashSet<Capability>) {
         // Track the target device by capabilities it has
